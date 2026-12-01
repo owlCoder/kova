@@ -35,3 +35,7 @@ Generic OpenAI-compatible thinking is disabled because reasoning wire formats ar
 Model metadata is cached for 60 seconds; **Retry** and configuration changes refresh it immediately. Ollama metadata loads with at most four concurrent requests. Stream updates are coalesced over 32 ms to reduce Webview messaging and rendering work; completion and approval events flush pending text immediately.
 
 When `kova.indexing.enabled` is true, Kova builds an incremental workspace symbol and snippet index (`mtimeMs`-cached) and refreshes modified files after `write_file` and `edit_file`. If `kova.indexing.embeddingModel` is set (default `nomic-embed-text`, pulled locally via `ollama pull nomic-embed-text`), queries and snippets are embedded through `kova.ollama.baseUrl` for hybrid keyword and cosine-similarity ranking; leaving the setting empty or running without the embedding model falls back to keyword-only search.
+
+### Workspace Trust and Execution Consent
+
+Project-defined MCP servers (`.kova/mcp.json`) and lifecycle hooks (`.kova/hooks.json`) require a **Trusted Workspace** in VS Code and explicit user consent before any process is started. Consent is tied to the workspace root and the exact command, arguments, and configuration details—changing them or switching workspaces requires fresh approval, and no MCP or hook process starts in untrusted workspaces or when consent is denied.

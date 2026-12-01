@@ -24,3 +24,11 @@ The README states that Kova should be used only in trusted projects. Accept heur
 - Built-in realpath/expected-version revalidation reduces symlink/editor races; it cannot prove atomic OS-level containment.
 
 Review these accepted risks before each release. Marketplace publisher access and branding rights must be verified before publication.
+
+## Security hardening update (P0-01): Workspace Trust and Explicit Consent
+
+The initial classroom design accepted automatic initialization of project-configured stdio MCP servers and execution hooks without a separate workspace-trust or configuration-consent gate. For a distributed extension, that default is no longer retained:
+
+- **Workspace Trust:** In untrusted or restricted workspaces (`vscode.workspace.isTrusted === false`), MCP servers and execution hooks are not started, and existing MCP/hook integrations are not activated.
+- **Explicit Consent Bound to Workspace and Configuration:** In trusted workspaces, project-configured MCP servers (`.kova/mcp.json`) and execution hooks (`.kova/hooks.json`) require explicit user consent before launch. Consent is bound to the workspace root and exact configuration fingerprint (command, arguments, working directory, risk/timeout metadata) and is invalidated when the configuration or workspace changes, or when consent is not granted.
+- **No Self-Approval:** The agent cannot grant its own workspace trust or execution consent.

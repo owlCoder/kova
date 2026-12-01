@@ -83,7 +83,7 @@ Protected configuration writes require approval in every mode. Destructive comma
 - **You select the endpoint.** Kova never silently switches providers. Prompts, selected context, tool definitions and results needed for a task go to the configured provider. Model discovery requests metadata without sending project content.
 - **Credentials stay separate.** API keys live in VS Code `SecretStorage`, never in ordinary settings or model context.
 - **Project access is explicit.** Built-in file tools stay inside the open workspace. Kova does not background-index your project. File edits support VS Code Undo.
-- **Use trusted projects.** Approved commands, configured hooks and MCP servers run with your user privileges. They are not an OS sandbox, and model output or command classification can be wrong.
+- **Use trusted projects.** Kova checks VS Code Workspace Trust before starting project-configured MCP servers (`.kova/mcp.json`) or execution hooks (`.kova/hooks.json`). In untrusted workspaces or when consent is declined, those processes are not launched; in trusted workspaces, explicit user confirmation bound to the workspace and configuration is required and re-requested if either changes. Approved commands, configured hooks and MCP servers run with your user privileges—they are not an OS sandbox, and model output or command classification can be wrong.
 
 See [tool policy](docs/TOOLS-AND-POLICY.md) and the [security reporting policy](SECURITY.md).
 
