@@ -9,11 +9,20 @@ export class NodeProcessRunner implements ProcessRunner {
     cancellation: CancellationToken,
   ): ReturnType<ProcessRunner['run']> {
     cancellation.throwIfCancellationRequested();
+    const useShell = request.shell === true;
+    const args = request.args ? [...request.args] : [];
+    if (!useShell && process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(request.command)) {
+      return Promise.reject(
+        new Error(
+          'Batch/CMD scripts cannot be executed directly via argv without explicit shell mode',
+        ),
+      );
+    }
     const max = Math.max(0, Math.min(request.maxOutputCharacters, 30000));
     return new Promise((resolve, reject) => {
-      const child = spawn(request.command, request.args ? [...request.args] : [], {
+      const child = spawn(request.command, args, {
         cwd: request.workingDirectory ?? this.root,
-        shell: request.args === undefined,
+        shell: useShell,
         detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],

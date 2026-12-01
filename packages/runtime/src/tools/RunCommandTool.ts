@@ -1,5 +1,6 @@
 import { stat } from 'node:fs/promises';
 import type { CancellationToken } from '../../../core/src/common/CancellationToken.js';
+import type { CommandAssessment } from '../../../core/src/permissions/CommandAssessment.js';
 import { CommandRiskClassifier } from '../../../core/src/permissions/CommandRiskClassifier.js';
 import type { ProcessRunner } from '../../../core/src/processes/ProcessRunner.js';
 import type { ToolCall } from '../../../core/src/tools/ToolCall.js';
@@ -36,6 +37,20 @@ export class RunCommandTool extends BuiltInTool {
   ) {
     super();
   }
+  private samePlan(approved: CommandAssessment, current: CommandAssessment): boolean {
+    if (
+      approved.originalCommand !== current.originalCommand ||
+      approved.executionMode !== current.executionMode ||
+      approved.executable !== current.executable ||
+      approved.containsShellSyntax !== current.containsShellSyntax ||
+      approved.allowlistKey !== current.allowlistKey ||
+      approved.risk !== current.risk ||
+      approved.args.length !== current.args.length
+    ) {
+      return false;
+    }
+    return approved.args.every((arg, index) => arg === current.args[index]);
+  }
   protected async prepareCall(
     call: ToolCall,
     workspaceId: string,
@@ -53,12 +68,16 @@ export class RunCommandTool extends BuiltInTool {
     );
     if (!(await stat(path.canonicalPath)).isDirectory())
       throw new Error('working_directory must be a directory');
+    const assessment = new CommandRiskClassifier().assess(command, process.platform);
+    if (assessment.executionMode === 'Invalid') {
+      throw new Error(assessment.reasons[0] ?? 'Command cannot be parsed unambiguously or safely');
+    }
     return this.ready(
       call,
       workspaceId,
       [{ access: 'Read', path }],
       { kind: 'Command', command, relativeWorkingDirectory: path.relativePath },
-      new CommandRiskClassifier().assess(command),
+      assessment,
     );
   }
   protected async perform(
@@ -67,6 +86,25 @@ export class RunCommandTool extends BuiltInTool {
   ): Promise<ToolResult> {
     const path = prepared.paths[0]?.path;
     if (!path) throw new Error('Missing command directory');
+    const approvedPlan = prepared.command;
+    if (!approvedPlan || approvedPlan.executionMode === 'Invalid') {
+      return this.error(
+        prepared.call,
+        'InvalidCommandPlan',
+        'Missing or invalid command execution plan',
+      );
+    }
+    const reevaluated = new CommandRiskClassifier().assess(
+      approvedPlan.originalCommand,
+      process.platform,
+    );
+    if (!this.samePlan(approvedPlan, reevaluated) || reevaluated.executionMode === 'Invalid') {
+      return this.error(
+        prepared.call,
+        'StaleCommandPlan',
+        'Command execution plan changed or is no longer valid',
+      );
+    }
     const current = await this.guard.resolve(
       prepared.workspaceId,
       path.relativePath,
@@ -75,24 +113,47 @@ export class RunCommandTool extends BuiltInTool {
     );
     if (current.canonicalPath !== path.canonicalPath)
       return this.error(prepared.call, 'StalePath', 'Working directory changed since preparation');
-    const result = await this.runner.run(
-      {
-        workspaceId: prepared.workspaceId,
-        command: this.stringArgument(prepared.call, 'command'),
-        workingDirectory: current.canonicalPath,
-        timeoutMs: this.integerArgument(prepared.call, 'timeout_ms', 120000, 120000),
-        maxOutputCharacters: 30000,
-        onOutput: (chunk) => {
-          if (chunk)
-            this.events.emit({
-              type: 'CommandOutput',
-              callId: prepared.call.id,
-              text: chunk.slice(0, 4000),
-            });
-        },
-      },
-      cancellation,
-    );
+    if (!(await stat(current.canonicalPath)).isDirectory())
+      return this.error(prepared.call, 'StalePath', 'Working directory is no longer a directory');
+
+    const runRequest =
+      approvedPlan.executionMode === 'Argv' && approvedPlan.executable
+        ? {
+            workspaceId: prepared.workspaceId,
+            command: approvedPlan.executable,
+            args: [...approvedPlan.args],
+            shell: false,
+            workingDirectory: current.canonicalPath,
+            timeoutMs: this.integerArgument(prepared.call, 'timeout_ms', 120000, 120000),
+            maxOutputCharacters: 30000,
+            onOutput: (chunk: string) => {
+              if (chunk)
+                this.events.emit({
+                  type: 'CommandOutput',
+                  callId: prepared.call.id,
+                  text: chunk.slice(0, 4000),
+                });
+            },
+          }
+        : {
+            workspaceId: prepared.workspaceId,
+            command: approvedPlan.originalCommand,
+            args: [] as string[],
+            shell: true,
+            workingDirectory: current.canonicalPath,
+            timeoutMs: this.integerArgument(prepared.call, 'timeout_ms', 120000, 120000),
+            maxOutputCharacters: 30000,
+            onOutput: (chunk: string) => {
+              if (chunk)
+                this.events.emit({
+                  type: 'CommandOutput',
+                  callId: prepared.call.id,
+                  text: chunk.slice(0, 4000),
+                });
+            },
+          };
+
+    const result = await this.runner.run(runRequest, cancellation);
     const output = `${result.stdout}${result.stderr ? `\n${result.stderr}` : ''}${result.omittedCharacters ? `\n[output truncated: omitted ${result.omittedCharacters} characters]` : ''}`;
     const error = result.timedOut
       ? { code: 'CommandTimeout', message: 'Command timed out', details: {} }
