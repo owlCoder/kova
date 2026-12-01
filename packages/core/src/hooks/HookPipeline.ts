@@ -24,9 +24,13 @@ export class HookPipeline {
         if (
           !['Observed', 'Vetoed', 'Failed'].includes(report.outcome) ||
           typeof report.message !== 'string'
-        )
+        ) {
           throw new Error('Invalid hook report');
-      } catch {
+        }
+      } catch (failure) {
+        if (cancellation.isCancellationRequested) {
+          throw failure;
+        }
         report = {
           hookId: hook.id,
           event: context.event,
@@ -39,6 +43,9 @@ export class HookPipeline {
       }
       reports.push(report);
       events.emit({ type: 'HookObserved', callId: context.prepared.call.id, report });
+      if (context.event === 'BeforeToolExecution' && report.outcome !== 'Observed') {
+        break;
+      }
     }
     return reports;
   }

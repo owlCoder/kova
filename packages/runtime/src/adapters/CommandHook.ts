@@ -5,7 +5,11 @@ import type { HookReport } from '../../../core/src/hooks/HookReport.js';
 import type { ProcessRunner } from '../../../core/src/processes/ProcessRunner.js';
 import type { CancellationToken } from '../../../core/src/common/CancellationToken.js';
 
-/** Trusted user configuration runs directly via ProcessRunner outside run_command policy. */
+/**
+ * Trusted workspace hook configuration runs directly via ProcessRunner (`shell: false`)
+ * only after workspace trust and tool authorization succeed. Hook authorization is never
+ * inferred from an underlying tool's `ReadOnly` classification.
+ */
 export class CommandHook implements Hook {
   readonly id: string;
   constructor(
@@ -54,6 +58,7 @@ export class CommandHook implements Hook {
     });
   }
   async run(context: HookContext, cancellation: CancellationToken): Promise<HookReport> {
+    cancellation.throwIfCancellationRequested();
     const start = Date.now();
     const report = (outcome: HookReport['outcome'], message: string): HookReport => ({
       hookId: this.id,
@@ -70,21 +75,21 @@ export class CommandHook implements Hook {
           workspaceId: this.root,
           command: this.command.command,
           args: this.command.args,
+          shell: false,
           stdin: this.input(context),
           timeoutMs: this.command.timeoutMs,
           maxOutputCharacters: 8000,
         },
         cancellation,
       );
-      if (result.cancelled || result.timedOut || result.exitCode !== 0)
-        return report(
-          'Failed',
-          result.timedOut
-            ? 'Hook timed out'
-            : result.cancelled
-              ? 'Hook cancelled'
-              : 'Hook exited unsuccessfully',
-        );
+      if (result.cancelled) {
+        cancellation.throwIfCancellationRequested();
+        return report('Failed', 'Hook cancelled');
+      }
+
+      if (result.timedOut || result.exitCode !== 0) {
+        return report('Failed', result.timedOut ? 'Hook timed out' : 'Hook exited unsuccessfully');
+      }
       const output: unknown = JSON.parse(result.stdout);
       if (
         !output ||
@@ -108,7 +113,10 @@ export class CommandHook implements Hook {
             ? 'Hook vetoed execution'
             : 'Hook completed',
       );
-    } catch {
+    } catch (failure) {
+      if (cancellation.isCancellationRequested) {
+        throw failure;
+      }
       return report('Failed', 'Hook crashed or returned invalid JSON');
     }
   }

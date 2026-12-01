@@ -256,8 +256,8 @@ describe('checked execution pipeline', () => {
     ).toBe('Blocked');
     expect(implementation.execute).not.toHaveBeenCalled();
     expect(guard).toHaveBeenCalledOnce();
-    expect(log.events.findIndex((event) => event.type === 'HookObserved')).toBeLessThan(
-      log.events.findIndex((event) => event.type === 'GuardrailEvaluated'),
+    expect(log.events.findIndex((event) => event.type === 'GuardrailEvaluated')).toBeLessThan(
+      log.events.findIndex((event) => event.type === 'HookObserved'),
     );
   });
   it('post-hook crash is visible but preserves the completed result', async () => {
