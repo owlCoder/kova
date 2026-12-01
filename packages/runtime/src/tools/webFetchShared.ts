@@ -1,53 +1,89 @@
 import type { CancellationToken } from '../../../core/src/common/CancellationToken.js';
 import type { FetchLike } from './FetchLike.js';
 import type { FetchResponse } from './FetchResponse.js';
+import { assertDestinationAllowed, isHttpUrl, type NetworkAccessPolicy } from './networkPolicy.js';
+
+export {
+  assertDestinationAllowed,
+  isHttpUrl,
+  isNonPublicIp,
+  type NetworkAccessPolicy,
+} from './networkPolicy.js';
 
 export const MAX_DOWNLOAD_BYTES = 200_000;
+export const MAX_REDIRECTS = 5;
 
-/** Wraps globalThis.fetch into the injectable FetchLike shape. */
-export function defaultFetch(): FetchLike {
+/** Wraps globalThis.fetch into FetchLike with per-hop destination validation. */
+export function defaultFetch(policy: NetworkAccessPolicy = {}): FetchLike {
+  const maxRedirects = policy.maxRedirects ?? MAX_REDIRECTS;
   return {
     async fetch(url, signal) {
-      const response = await fetch(url, {
-        signal,
-        redirect: 'follow',
-        headers: { 'user-agent': 'kova-local-agent/1.0 (+https://github.com/owlCoder/kova)' },
-      });
-      return {
-        status: response.status,
-        contentType: response.headers.get('content-type') ?? '',
-        body: await response.text(),
-      };
+      let currentUrl = url;
+      for (let hops = 0; hops <= maxRedirects; hops++) {
+        await assertDestinationAllowed(currentUrl, policy);
+        const response = await fetch(currentUrl, {
+          signal,
+          redirect: 'manual',
+          headers: { 'user-agent': 'kova-local-agent/1.0 (+https://github.com/owlCoder/kova)' },
+        });
+
+        if (response.status >= 300 && response.status < 400) {
+          const location = response.headers.get('location');
+          if (!location) {
+            return {
+              status: response.status,
+              contentType: response.headers.get('content-type') ?? '',
+              body: await response.text(),
+            };
+          }
+          if (hops === maxRedirects) {
+            throw new Error(`Exceeded maximum redirect count (${maxRedirects}).`);
+          }
+          const nextUrl = new URL(location, currentUrl).toString();
+          await assertDestinationAllowed(nextUrl, policy);
+          currentUrl = nextUrl;
+          continue;
+        }
+
+        return {
+          status: response.status,
+          contentType: response.headers.get('content-type') ?? '',
+          body: await response.text(),
+        };
+      }
+      throw new Error('Redirect loop detected.');
     },
   };
 }
 
-export function isHttpUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.host);
-  } catch {
-    return false;
-  }
-}
-
-/** Fetches a URL with a hard download cap and timeout; returns the raw response. */
+/** Fetches a URL with network policy validation, hard download cap, timeout, and cancellation. */
 export async function fetchBounded(
   fetchImpl: FetchLike,
   url: string,
-  options: { readonly maxBytes?: number; readonly timeoutMs?: number },
+  options: {
+    readonly maxBytes?: number;
+    readonly timeoutMs?: number;
+    readonly policy?: NetworkAccessPolicy;
+  },
   cancellation: CancellationToken,
 ): Promise<FetchResponse> {
-  if (!isHttpUrl(url)) throw new Error('Only absolute http(s) URLs are allowed.');
+  cancellation.throwIfCancellationRequested();
+  await assertDestinationAllowed(url, options.policy);
+
   const controller = new AbortController();
+  if (cancellation.isCancellationRequested) {
+    controller.abort();
+  }
   const onCancel = cancellation.onCancellationRequested(() => controller.abort());
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 15_000);
   try {
     const response = await fetchImpl.fetch(url, controller.signal);
-    if (response.body.length > (options.maxBytes ?? MAX_DOWNLOAD_BYTES))
+    cancellation.throwIfCancellationRequested();
+    if (response.body.length > (options.maxBytes ?? MAX_DOWNLOAD_BYTES)) {
       throw new Error(
         `Response exceeds the ${options.maxBytes ?? MAX_DOWNLOAD_BYTES} byte download cap.`,
       );
+    }
     return response;
   } finally {
     clearTimeout(timer);
@@ -75,6 +111,10 @@ export function htmlToText(html: string): string {
     .replace(/\s*\n\s*/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+export function wrapUntrustedWebContent(content: string): string {
+  return `[UNTRUSTED_EXTERNAL_WEB_CONTENT]\n${content}\n[/UNTRUSTED_EXTERNAL_WEB_CONTENT]`;
 }
 
 export interface SearchHit {

@@ -46,3 +46,10 @@ The initial classroom design accepted automatic initialization of project-config
 - **No execution on blocked, denied, stale, cancelled, or Plan-mode calls:** Hooks never run for calls rejected by policy, guardrails, user approval, stale preparation keys, cancellation, or in `Plan` mode.
 - **Independent hook authorization:** Workspace hooks run native executables (`CommandHook` with `shell: false`) gated by explicit workspace trust consent (`WorkspaceExecutionConsentStore`), and never inherit authorization from an underlying tool's `ReadOnly` risk classification.
 - **Post-hook failure semantics:** Pre-hook vetoes or failures block the tool from running. Post-hook failures or vetoes cannot undo an already completed tool operation, so the completed tool result is preserved while an `ErrorOccurred` (`AfterHookFailed`) event is explicitly emitted and recorded.
+
+### Network Access Policy and Outbound Fetch Controls (P1-04)
+
+- **Public-by-default destination policy:** Generic web tools (`web_fetch` and `web_search` helpers) allow only `http:` and `https:` URLs without embedded credentials (`username`/`password`) and block `localhost`, loopback, RFC1918 private, CGNAT, link-local, reserved, and IPv4-mapped IPv6 destinations unless explicit private-network access is permitted (`allowPrivateNetwork: true`).
+- **DNS and redirect validation:** Hostname resolution checks all returned addresses (`isNonPublicIp`) before connecting, and redirects are handled with a bounded hop limit (`MAX_REDIRECTS`) and destination revalidation on each hop so checks are not bypassed by a single initial lookup.
+- **Provider isolation:** Local inference endpoints (such as Ollama) remain separate from generic agent web tool restrictions and are not broken by `web_fetch` or `web_search` network guards.
+- **Untrusted external content boundary:** Fetched web content is wrapped as untrusted external data (`[UNTRUSTED_EXTERNAL_WEB_CONTENT]`) rather than treated as trusted instructions, alongside existing download size, timeout, and cancellation limits.
