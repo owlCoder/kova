@@ -74,3 +74,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Paired assistant call and tool result:** Automatically triggered post-edit test runs (`runPostEditTests`) record a preceding `assistant` entry carrying the synthetic `toolCall` ID before appending the matching `role: 'tool'` result, avoiding orphan tool results during persistence, reload, context compaction, and provider serialization.
 - **Explicit failure and interruption reporting:** Non-passing automatic test outcomes (`Error`, `Denied`, `Blocked`, `Cancelled`) retain their status and error details in the tool result rather than appearing successful.
+
+### Bounded Agent Budgets and Progress-Aware Loop Guard (P2-09)
+
+- **Explicit bounded budgets:** `LoopGuard` enforces a bounded tool attempt cap (`1` to `10`, with `10` as the intentional product default and current bounded maximum), tracks separate model round limits, invalid-call retry limits, and wall-clock run deadlines (`maxRunDurationMs`), and includes automatically triggered post-edit tests in the tool attempt budget.
+- **Progress-aware cycle detection:** Tool calls are evaluated against a bounded recent signature history and workspace mutation state (`recordWorkspaceMutation`), allowing legitimate repeated reads or follow-up calls after state changes while stopping non-progress loops (`RepeatedToolCall`) and preserving explicit stop reasons (`IterationLimit`, `MalformedToolCall`).
