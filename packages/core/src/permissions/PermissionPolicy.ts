@@ -2,8 +2,12 @@ import type { PermissionRequest } from './PermissionRequest.js';
 import type { PolicyDecision } from './PolicyDecision.js';
 import { CommandRiskClassifier } from './CommandRiskClassifier.js';
 
+export interface ProjectMutationAwareRequest extends PermissionRequest {
+  readonly hasMutatedProjectInputs?: boolean;
+}
+
 export class PermissionPolicy {
-  evaluate(request: PermissionRequest): PolicyDecision {
+  evaluate(request: ProjectMutationAwareRequest): PolicyDecision {
     if (request.risk === 'Destructive')
       return { action: 'Block', reasons: ['Destructive operations are blocked in every mode'] };
     if (request.prepared.command?.executionMode === 'Invalid')
@@ -20,6 +24,14 @@ export class PermissionPolicy {
         reasons: ['Manual mode requires approval for state changes'],
       };
     if (request.risk === 'WorkspaceWrite') return { action: 'Allow', reasons: [] };
+    if (request.mode === 'Auto' && request.hasMutatedProjectInputs) {
+      return {
+        action: 'RequireApproval',
+        reasons: [
+          'Project scripts, configuration, or dependencies changed; explicit approval is required before executing project commands',
+        ],
+      };
+    }
     if (
       request.mode === 'Auto' &&
       request.prepared.command &&

@@ -12,6 +12,7 @@ import type { RiskLevel } from '../../packages/core/src/permissions/RiskLevel.js
 import type { PreparedToolCall } from '../../packages/core/src/tools/PreparedToolCall.js';
 import type { Tool } from '../../packages/core/src/tools/Tool.js';
 import { CancellationSource, EventLog } from './helpers.js';
+import { readFileSync } from 'node:fs';
 
 const classifier = new CommandRiskClassifier();
 const prepared = (risk: RiskLevel, command: string | null = null): PreparedToolCall => ({
@@ -418,4 +419,25 @@ describe('checked execution pipeline', () => {
     expect(registry.definitions('Plan')).toEqual([]);
     expect(() => registry.register(tool(prepared('ReadOnly')))).toThrow('Duplicate');
   });
+});
+it('requires approval in Auto when project inputs or nested project files were mutated', () => {
+  const policy = new PermissionPolicy();
+  const decision = policy.evaluate({
+    ...request('Auto', 'ProcessExecution', 'git status'),
+    hasMutatedProjectInputs: true,
+  });
+  expect(decision.action).toBe('RequireApproval');
+});
+
+it('keeps default extension command allowlist conservative without project test/build runners', () => {
+  const manifest = JSON.parse(readFileSync('packages/vscode/extension.package.json', 'utf8')) as {
+    contributes?: {
+      configuration?: {
+        properties?: Record<string, { default?: unknown }>;
+      };
+    };
+  };
+  const defaultAllow =
+    manifest.contributes?.configuration?.properties?.['kova.commands.allow']?.default;
+  expect(defaultAllow).toEqual(['git status', 'git diff', 'git log']);
 });

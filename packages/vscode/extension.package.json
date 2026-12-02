@@ -216,15 +216,8 @@
           "items": {
             "type": "string"
           },
-          "default": [
-            "git status",
-            "git diff",
-            "git log",
-            "dotnet build",
-            "dotnet test",
-            "npm test"
-          ],
-          "description": "Exact executable/argv commands eligible for Auto. Compound shell commands never match."
+          "default": ["git status", "git diff", "git log"],
+          "description": "Exact executable/argv commands eligible for Auto when no mutable project code/config was modified. Compound shell commands never match."
         },
         "kova.ers.guardrailsProject": {
           "type": "string",
