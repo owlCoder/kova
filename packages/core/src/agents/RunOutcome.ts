@@ -1,4 +1,5 @@
-export type LoopStopReason = 'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall';
+export type LoopStopReason =
+  'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall' | 'LengthLimit';
 
 export type RunOutcome =
   | { readonly status: 'Completed'; readonly runId: string }

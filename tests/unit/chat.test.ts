@@ -237,6 +237,50 @@ describe('chat application', () => {
     expect(result.status).toBe('Failed');
     expect(called).toBe(false);
   });
+  it('marks length-limited response as Stopped with LengthLimit and does not execute tool calls', async () => {
+    const provider: LlmProvider = {
+      async *streamChat() {
+        yield { type: 'TextDelta', text: 'Truncated output' };
+        yield {
+          type: 'ToolCallReady',
+          candidate: { id: 'c1', name: 'read_file', arguments: { path: 'x' } },
+        };
+        yield {
+          type: 'Finished',
+          reason: 'Length',
+          usage: { inputTokens: 50, outputTokens: 1024 },
+        };
+      },
+    };
+    const repository = new InMemoryConversationRepository();
+    const events: AgentEvent[] = [];
+    const outcome = await new ChatAgent(provider, repository, new TokenCounter()).run(
+      { ...request, toolsEnabled: true },
+      new CancellationSource(),
+      { emit: (event) => events.push(event) },
+    );
+    expect(outcome).toEqual({ status: 'Stopped', runId: 'run', reason: 'LengthLimit' });
+    expect(events).toContainEqual({ type: 'AgentLoopStopped', reason: 'LengthLimit' });
+    expect(JSON.stringify(await repository.get('chat'))).toContain('Truncated output');
+  });
+
+  it('fails when provider stream ends without a final event', async () => {
+    const provider: LlmProvider = {
+      async *streamChat() {
+        yield { type: 'TextDelta', text: 'Halfway' };
+      },
+    };
+    const events: AgentEvent[] = [];
+    const outcome = await new ChatAgent(
+      provider,
+      new InMemoryConversationRepository(),
+      new TokenCounter(),
+    ).run(request, new CancellationSource(), { emit: (event) => events.push(event) });
+    expect(outcome.status).toBe('Failed');
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: 'ErrorOccurred', code: 'AgentFailed', recoverable: true }),
+    );
+  });
 });
 
 describe('context and token accounting', () => {

@@ -234,7 +234,10 @@ export class ChatAgent implements Agent {
         }
         if (!finished) throw new Error('Provider stream ended without a final event.');
         events.emit({ type: 'ResponseCompleted', messageId, finishReason });
-        if (!candidates.length || finishReason === 'Length') {
+        if (finishReason === 'Length') {
+          return stop('LengthLimit');
+        }
+        if (!candidates.length) {
           events.emit({ type: 'StateChanged', state: 'Completed' });
           return { status: 'Completed', runId: request.runId };
         }

@@ -64,3 +64,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Conservative default command allowlist:** Default `kova.commands.allow` entries in `packages/vscode/extension.package.json` omit project script, build, and test runners (`npm test`, `dotnet build`, `dotnet test`) because workspace files, scripts, task/CI/hook configurations, and nested projects are mutable and execute project-controlled code rather than providing process isolation.
 - **Approval invalidation on mutable project changes:** Exact command matching in `Auto` mode does not bypass approval when mutable project inputs or nested workspace files have changed (`hasMutatedProjectInputs`), requiring explicit approval (`RequireApproval`) and respecting user denial.
+
+### Truncated Provider Responses and Explicit Incomplete Outcomes (P1-07)
+
+- **Explicit `LengthLimit` stop outcome:** Responses ending with `finishReason === 'Length'` are no longer reported as `Completed`; `ChatAgent` stops the run with reason `'LengthLimit'`, preserves partial assistant output in conversation history, and avoids executing potentially truncated tool calls.
+- **Stream termination integrity:** Provider streams missing a final event still fail with `AgentFailed` rather than being treated as normal completion, while cancellation (`Cancelled`) and complete responses (`Completed`) remain distinct across core, protocol, session state, and UI timeline rendering.
