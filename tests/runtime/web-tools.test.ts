@@ -14,6 +14,11 @@ import {
   assertDestinationAllowed,
   isNonPublicIp,
 } from '../../packages/runtime/src/tools/networkPolicy.js';
+import {
+  DownloadLimitError,
+  FetchTimeoutError,
+  fetchBounded,
+} from '../../packages/runtime/src/tools/webFetchShared.js';
 
 const call = (name: string, args: JsonObject): ToolCall => ({
   id: `${name}-1`,
@@ -203,5 +208,80 @@ describe('P1-04 network access policy and SSRF defenses', () => {
     const result = await tool.execute(prepared.prepared, cancellation);
     expect(result.status).toBe('Cancelled');
     expect(result.error?.code).toBe('Cancelled');
+  });
+});
+
+describe('P1-05 streaming byte cap and multibyte decoding', () => {
+  it('reassembles multibyte UTF-8 across chunk boundaries within byte limit', async () => {
+    const encoder = new TextEncoder();
+    const fullBytes = encoder.encode('Zdravo čćžšđ 🌍 tekst');
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(fullBytes.subarray(0, 9));
+        controller.enqueue(fullBytes.subarray(9, 14));
+        controller.enqueue(fullBytes.subarray(14));
+        controller.close();
+      },
+    });
+
+    const res = await fetchBounded(
+      {
+        async fetch() {
+          return { status: 200, contentType: 'text/plain', body: stream };
+        },
+      },
+      'https://example.com/utf8',
+      { maxBytes: 1024 },
+      new CancellationSource(),
+    );
+    expect(res.body).toBe('Zdravo čćžšđ 🌍 tekst');
+    expect(res.byteLength).toBe(fullBytes.byteLength);
+  });
+
+  it('aborts stream immediately when actual bytes exceed cap despite missing or lying Content-Length', async () => {
+    const chunk = new Uint8Array(60);
+    chunk.fill(65);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+
+    await expect(
+      fetchBounded(
+        {
+          async fetch() {
+            return {
+              status: 200,
+              contentType: 'text/plain',
+              contentLength: 10,
+              body: stream,
+            };
+          },
+        },
+        'https://example.com/oversized',
+        { maxBytes: 80 },
+        new CancellationSource(),
+      ),
+    ).rejects.toThrow(DownloadLimitError);
+  });
+
+  it('throws FetchTimeoutError when timeout elapses', async () => {
+    await expect(
+      fetchBounded(
+        {
+          async fetch(_url, signal) {
+            return new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')));
+            });
+          },
+        },
+        'https://example.com/slow',
+        { timeoutMs: 20 },
+        new CancellationSource(),
+      ),
+    ).rejects.toThrow(FetchTimeoutError);
   });
 });

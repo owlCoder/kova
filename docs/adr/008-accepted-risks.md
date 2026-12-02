@@ -53,3 +53,9 @@ The initial classroom design accepted automatic initialization of project-config
 - **DNS and redirect validation:** Hostname resolution checks all returned addresses (`isNonPublicIp`) before connecting, and redirects are handled with a bounded hop limit (`MAX_REDIRECTS`) and destination revalidation on each hop so checks are not bypassed by a single initial lookup.
 - **Provider isolation:** Local inference endpoints (such as Ollama) remain separate from generic agent web tool restrictions and are not broken by `web_fetch` or `web_search` network guards.
 - **Untrusted external content boundary:** Fetched web content is wrapped as untrusted external data (`[UNTRUSTED_EXTERNAL_WEB_CONTENT]`) rather than treated as trusted instructions, alongside existing download size, timeout, and cancellation limits.
+
+### Streaming Byte Cap and Safe UTF-8 Decoding (P1-05)
+
+- **Streaming byte enforcement:** Response bodies (`ReadableStream<Uint8Array>`, `Uint8Array`, or string) are measured by actual byte length during streaming rather than waiting for full buffering or counting UTF-16 code units (`string.length`), aborting immediately when `maxBytes` is exceeded even when `Content-Length` is missing or inaccurate.
+- **Chunk-safe decoding and resource cleanup:** Multi-byte UTF-8 sequences spanning chunk boundaries are decoded incrementally with `TextDecoder` (`{ stream: true }`), while stream readers, abort controllers, timers, and cancellation listeners are released across success, limit, timeout, and cancellation paths.
+- **Separated limits and explicit error semantics:** Byte download limits remain distinct from output character truncation (`max_characters`), surfacing explicit error categories for download limit exceeded (`DownloadLimitError`), timeout (`FetchTimeoutError`), and cancellation (`Cancelled`).
