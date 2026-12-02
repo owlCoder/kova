@@ -69,3 +69,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Explicit `LengthLimit` stop outcome:** Responses ending with `finishReason === 'Length'` are no longer reported as `Completed`; `ChatAgent` stops the run with reason `'LengthLimit'`, preserves partial assistant output in conversation history, and avoids executing potentially truncated tool calls.
 - **Stream termination integrity:** Provider streams missing a final event still fail with `AgentFailed` rather than being treated as normal completion, while cancellation (`Cancelled`) and complete responses (`Completed`) remain distinct across core, protocol, session state, and UI timeline rendering.
+
+### Paired Automatic Test Tool Calls and Failure Visibility (P1-08)
+
+- **Paired assistant call and tool result:** Automatically triggered post-edit test runs (`runPostEditTests`) record a preceding `assistant` entry carrying the synthetic `toolCall` ID before appending the matching `role: 'tool'` result, avoiding orphan tool results during persistence, reload, context compaction, and provider serialization.
+- **Explicit failure and interruption reporting:** Non-passing automatic test outcomes (`Error`, `Denied`, `Blocked`, `Cancelled`) retain their status and error details in the tool result rather than appearing successful.

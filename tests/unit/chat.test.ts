@@ -281,6 +281,99 @@ describe('chat application', () => {
       expect.objectContaining({ type: 'ErrorOccurred', code: 'AgentFailed', recoverable: true }),
     );
   });
+  it('pairs synthetic auto-test tool results with an assistant tool call and preserves failure status', async () => {
+    const repository = new InMemoryConversationRepository();
+    let round = 0;
+    const provider: LlmProvider = {
+      async *streamChat() {
+        round++;
+        if (round === 1) {
+          yield {
+            type: 'ToolCallReady',
+            candidate: {
+              id: 'call-write-1',
+              name: 'write_file',
+              arguments: { path: 'a.txt', content: 'hi' },
+            },
+          };
+          yield { type: 'Finished', reason: 'ToolCalls', usage: null };
+          return;
+        }
+        yield { type: 'TextDelta', text: 'Reviewed test output.' };
+        yield { type: 'Finished', reason: 'Complete', usage: null };
+      },
+    };
+    const runtime = {
+      definitions: () => [
+        {
+          name: 'write_file',
+          description: 'Write file',
+          inputSchema: { type: 'object' },
+          risk: 'WorkspaceWrite' as const,
+          origin: { kind: 'BuiltIn' as const },
+        },
+        {
+          name: 'run_command',
+          description: 'Run command',
+          inputSchema: { type: 'object' },
+          risk: 'ProcessExecution' as const,
+          origin: { kind: 'BuiltIn' as const },
+        },
+      ],
+      execute: async (call: { id: string; name: string }) => {
+        if (call.name === 'write_file') {
+          return {
+            callId: call.id,
+            toolName: 'write_file',
+            status: 'Success' as const,
+            output: 'wrote a.txt',
+            error: null,
+            omittedCharacters: 0,
+            durationMs: 1,
+          };
+        }
+        return {
+          callId: call.id,
+          toolName: 'run_command',
+          status: 'Error' as const,
+          output: '1 test failed',
+          error: { code: 'CommandFailed', message: 'npm test exited with 1', details: {} },
+          omittedCharacters: 0,
+          durationMs: 5,
+        };
+      },
+    };
+
+    const agent = new ChatAgent(provider, repository, new TokenCounter(), runtime as never);
+    const outcome = await agent.run(
+      { ...request, toolsEnabled: true, testCommand: 'npm test' },
+      new CancellationSource(),
+      { emit() {} },
+    );
+
+    expect(outcome.status).toBe('Completed');
+    const saved = await repository.get('chat');
+    const entries = saved?.entries ?? [];
+    const autoTestResultIndex = entries.findIndex(
+      (e) =>
+        e.message.role === 'tool' &&
+        e.message.toolName === 'run_command' &&
+        String(e.message.callId).endsWith('-tests'),
+    );
+    expect(autoTestResultIndex).toBeGreaterThan(0);
+
+    const toolEntry = entries[autoTestResultIndex]!;
+    const callId = toolEntry.message.role === 'tool' ? toolEntry.message.callId : '';
+    const hasMatchingAssistantCall = entries
+      .slice(0, autoTestResultIndex)
+      .some(
+        (e) =>
+          e.message.role === 'assistant' &&
+          e.message.toolCalls.some((tc) => tc.id === callId && tc.name === 'run_command'),
+      );
+    expect(hasMatchingAssistantCall).toBe(true);
+    expect(JSON.stringify(toolEntry.message)).toContain('1 test failed');
+  });
 });
 
 describe('context and token accounting', () => {
