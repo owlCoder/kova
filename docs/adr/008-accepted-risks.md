@@ -89,3 +89,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Explicit transition and bounded compaction:** When tool schemas exceed the context budget, active tools are disabled explicitly with a visible event (`ContextOverflowToolsDisabled`), eviction tracking (`Disabled`), and a model notice prohibiting false execution claims, while `ContextBuilder` compacts older turns and preserves paired tool calls/results and untrusted-data boundaries.
 - **Hard overflow outcome:** When required context still exceeds the available budget even without tools, the run fails explicitly (`Failed`) rather than calling the provider or silently reporting completion.
+
+### Residual TOCTOU and Filesystem Boundary Risks (P1/P2-12)
+
+- **Strengthened write & boundary checks:** `NodeWorkspacePathGuard`, `NodeWorkspaceWriter`, and `VsCodeWorkspaceWriter` preserve canonical path checks, protected-path rules, and expected-version/document checks, while `NodeWorkspaceWriter` additionally checks regular-file status (`isFile()`, non-symlink), rejects hard-linked targets (`nlink > 1`), re-validates state/hash before `rename`/`link`, and cleans up temporary `.kova-*.tmp` files in `finally`.
+- **Residual platform limitations:** User-space filesystem checks in Node.js and editor APIs do not eliminate all kernel-level races, symlinks/junctions, case-folding edge cases, or special-file behavior across operating systems and filesystems; those residual risks remain accepted and covered by isolated temporary-directory tests.
