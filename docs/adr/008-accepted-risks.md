@@ -94,3 +94,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Strengthened write & boundary checks:** `NodeWorkspacePathGuard`, `NodeWorkspaceWriter`, and `VsCodeWorkspaceWriter` preserve canonical path checks, protected-path rules, and expected-version/document checks, while `NodeWorkspaceWriter` additionally checks regular-file status (`isFile()`, non-symlink), rejects hard-linked targets (`nlink > 1`), re-validates state/hash before `rename`/`link`, and cleans up temporary `.kova-*.tmp` files in `finally`.
 - **Residual platform limitations:** User-space filesystem checks in Node.js and editor APIs do not eliminate all kernel-level races, symlinks/junctions, case-folding edge cases, or special-file behavior across operating systems and filesystems; those residual risks remain accepted and covered by isolated temporary-directory tests.
+
+### Extended Audit Review (Section 4)
+
+- **Finding & fix (`ToolInputValidator`):** Hardened argument validation in `packages/core/src/tools/ToolInputValidator.ts` by enforcing a `512 KB` maximum raw JSON input size before `JSON.parse` and rejecting prototype-sensitive keys (`__proto__`, `constructor`, `prototype`) in object keys and `$ref` segments, covered by `tests/unit/tool-validator-hardening.test.ts`.
+- **Reviewed boundaries:** MCP configuration/client/tool execution, Ollama connection/stream handling, and VS Code webview host/launcher message validation and CSP were reviewed; existing bounds, cancellation/cleanup handling, and non-privileged risk defaults remain in place.
