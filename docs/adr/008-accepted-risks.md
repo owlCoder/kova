@@ -107,3 +107,14 @@ The initial classroom design accepted automatic initialization of project-config
   - `packages/core/src/agents/conversationEntries.ts` — encapsulates appending user/assistant entries, attaching tool calls to assistant turns, recording validation-repair entries, and formatting/pairing tool results with bounded output truncation.
   - `packages/core/src/agents/consumeProviderStream.ts` — isolates provider stream reading, text/thinking/candidate limits, usage reconciliation, and incremental partial-text capture so interrupted or failed streams retain partial assistant output.
 - **Runtime review:** Verified `DefaultToolRuntime` execution ordering across preparation, policy evaluation, guardrails, approval gates, pre/post-hooks, and tool execution.
+
+### Performance Audit and Measurements (Section 6)
+
+- **Environment & methodology:** Measured on `Node v24.22.3` (`win32 x64`) with `25` samples per scenario using a deterministic fake provider and `InMemoryConversationRepository` to isolate local `ContextBuilder`, `TokenCounter`, and `ChatAgent` overhead from network/model latency across a small conversation (`10` entries, `120` chars/entry) and a large conversation (`120` entries, `1200` chars/entry).
+- **Targeted optimization:** Added per-message token calculation in `TokenCounter.message()` and per-`build()` `WeakMap` message token caching plus updated `entries` JSON length tracking during compaction in `ContextBuilder` without altering context budgeting, eviction rules, write ordering, or tool/command execution semantics.
+- **Baseline vs. final results:**
+  - Small context build (`avgMs`): `0.21 ms` -> `0.13 ms` (`p95`: `1.00 ms` -> `0.78 ms`).
+  - Large context build (`avgMs`): `107.33 ms` -> `8.45 ms` (`p95`: `121.00 ms` -> `10.78 ms`).
+  - Large `ChatAgent.run` (`avgMs`): `107.24 ms` -> `7.86 ms` (`repoSavesPerRun`: `2` -> `2`).
+  - Process RSS memory: `73.0 MB` -> `75.5 MB` (`+2.5 MB` difference observed across runs).
+- **Unmeasured scope in this benchmark:** MCP initialization/reconnection overhead, multi-round tool execution, batched post-edit tests, time-to-first-token under real provider streaming, and cancellation latency were not isolated in this synthetic harness and are not estimated.

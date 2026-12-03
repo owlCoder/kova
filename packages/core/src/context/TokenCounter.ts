@@ -12,8 +12,11 @@ export class TokenCounter {
     }
     return Math.ceil(Math.max(text.length / 3, bytes / 3) * this.correction);
   }
+  message(message: ChatMessage): number {
+    return 8 + this.estimate(JSON.stringify(message));
+  }
   messages(messages: readonly ChatMessage[]): number {
-    return messages.reduce((sum, message) => sum + 8 + this.estimate(JSON.stringify(message)), 3);
+    return messages.reduce((sum, message) => sum + this.message(message), 3);
   }
   reconcile(estimatedInputTokens: number, usage: ProviderUsage): void {
     if (estimatedInputTokens > 0 && usage.inputTokens > estimatedInputTokens)

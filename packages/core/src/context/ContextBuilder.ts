@@ -74,6 +74,14 @@ export class ContextBuilder {
     }[] = [];
     const attachments = request.attachments.map((item) => ({ ...item }));
     const snippets = [...(request.codeSnippets ?? [])];
+    const messageCostCache = new WeakMap<ChatMessage, number>();
+    const cachedMessageTokens = (msg: ChatMessage): number => {
+      const hit = messageCostCache.get(msg);
+      if (hit !== undefined) return hit;
+      const value = this.counter.message(msg);
+      messageCostCache.set(msg, value);
+      return value;
+    };
     const assemble = (): ChatMessage[] => [
       system,
       ...(summary
@@ -109,7 +117,11 @@ export class ContextBuilder {
       })),
       ...entries.map((entry) => entry.message),
     ];
-    const cost = () => this.counter.messages(assemble()) + toolCost;
+    const cost = (): number => {
+      let total = 3 + toolCost;
+      for (const msg of assemble()) total += cachedMessageTokens(msg);
+      return total;
+    };
     const pinned = (entry: ConversationEntry) =>
       entry.id === request.currentUserMessageId ||
       (request.currentStepId !== null && entry.stepId === request.currentStepId);
@@ -166,8 +178,9 @@ export class ContextBuilder {
       );
       evictions.push({ label: item.label, action: 'Truncated' });
     }
+    let entriesJsonLength = JSON.stringify(entries).length;
     while (
-      (cost() > budget || entries.length > 80 || JSON.stringify(entries).length > 65_536) &&
+      (cost() > budget || entries.length > 80 || entriesJsonLength > 65_536) &&
       entries.some((entry) => !pinned(entry))
     ) {
       const oldest = entries.find((entry) => !pinned(entry));
@@ -177,6 +190,7 @@ export class ContextBuilder {
       entries = entries.filter((entry) => entry.turnId !== oldest.turnId);
       summary = this.compactor.compact(removed, summary, 768);
       evictions.push({ label: oldest.turnId, action: 'Compacted' });
+      entriesJsonLength = JSON.stringify(entries).length;
     }
     for (let index = 0; index < entries.length && cost() > budget; index++) {
       const entry = entries[index];
