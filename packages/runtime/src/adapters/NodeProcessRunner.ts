@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
 import type { CancellationToken } from '../../../core/src/common/CancellationToken.js';
 import type { ProcessRunner } from '../../../core/src/processes/ProcessRunner.js';
+import { LiveOutputGate, safeSlice } from './LiveOutputGate.js';
+
+const HARD_STOP_MS = 3000;
 
 export class NodeProcessRunner implements ProcessRunner {
   constructor(private readonly root: string) {}
@@ -27,19 +30,26 @@ export class NodeProcessRunner implements ProcessRunner {
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      const live = new LiveOutputGate(request.onOutput, max);
       let stdout = '',
         stderr = '',
         omittedCharacters = 0,
         cancelled = false,
         timedOut = false,
-        finished = false;
+        terminationFailed = false,
+        finished = false,
+        stopping = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
+      let hardStop: ReturnType<typeof setTimeout> | undefined;
+
       const append = (text: string, stream: 'stdout' | 'stderr') => {
-        if (text) request.onOutput?.(text);
+        if (!text || finished) return;
+        live.push(text);
         const room = Math.max(0, max - stdout.length - stderr.length);
-        if (stream === 'stdout') stdout += text.slice(0, room);
-        else stderr += text.slice(0, room);
-        omittedCharacters += Math.max(0, text.length - room);
+        const kept = safeSlice(text, room);
+        if (stream === 'stdout') stdout += kept;
+        else stderr += kept;
+        omittedCharacters += Math.max(0, text.length - kept.length);
       };
       const kill = (signal: NodeJS.Signals) => {
         if (!child.pid) return;
@@ -49,20 +59,61 @@ export class NodeProcessRunner implements ProcessRunner {
             stdio: 'ignore',
           });
           terminator.on('error', () => {
-            child.kill(signal);
+            try {
+              child.kill(signal);
+            } catch {
+              /* ignore */
+            }
           });
         } else {
           try {
             process.kill(-child.pid, signal);
           } catch {
-            child.kill(signal);
+            try {
+              child.kill(signal);
+            } catch {
+              /* ignore */
+            }
           }
         }
       };
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (grace) clearTimeout(grace);
+        if (hardStop) clearTimeout(hardStop);
+        subscription.dispose();
+      };
+
+      const settle = (exitCode: number | null) => {
+        if (finished) return;
+        finished = true;
+        cleanup();
+        live.finish();
+        resolve({
+          exitCode,
+          stdout,
+          stderr,
+          omittedCharacters,
+          cancelled,
+          timedOut,
+          ...(terminationFailed ? { terminationFailed: true } : {}),
+        });
+      };
+
       const stop = () => {
+        if (stopping || finished) return;
+        stopping = true;
         kill('SIGTERM');
         grace = setTimeout(() => kill('SIGKILL'), 500);
         grace.unref();
+        hardStop = setTimeout(() => {
+          terminationFailed = true;
+          child.stdout.destroy();
+          child.stderr.destroy();
+          settle(null);
+        }, HARD_STOP_MS);
+        hardStop.unref();
       };
       const timer = setTimeout(
         () => {
@@ -72,11 +123,6 @@ export class NodeProcessRunner implements ProcessRunner {
         Math.max(1, Math.min(request.timeoutMs, 600000)),
       );
       timer.unref();
-      const cleanup = () => {
-        clearTimeout(timer);
-        if (grace) clearTimeout(grace);
-        subscription.dispose();
-      };
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => append(chunk, 'stdout'));
@@ -85,14 +131,12 @@ export class NodeProcessRunner implements ProcessRunner {
         if (finished) return;
         finished = true;
         cleanup();
+        live.finish();
         reject(error);
       });
-      child.on('close', (exitCode) => {
-        if (finished) return;
-        finished = true;
-        cleanup();
-        resolve({ exitCode, stdout, stderr, omittedCharacters, cancelled, timedOut });
-      });
+
+      child.on('close', (exitCode) => settle(exitCode));
+
       const subscription = cancellation.onCancellationRequested(() => {
         cancelled = true;
         stop();

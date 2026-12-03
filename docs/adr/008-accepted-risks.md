@@ -79,3 +79,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Explicit bounded budgets:** `LoopGuard` enforces a bounded tool attempt cap (`1` to `10`, with `10` as the intentional product default and current bounded maximum), tracks separate model round limits, invalid-call retry limits, and wall-clock run deadlines (`maxRunDurationMs`), and includes automatically triggered post-edit tests in the tool attempt budget.
 - **Progress-aware cycle detection:** Tool calls are evaluated against a bounded recent signature history and workspace mutation state (`recordWorkspaceMutation`), allowing legitimate repeated reads or follow-up calls after state changes while stopping non-progress loops (`RepeatedToolCall`) and preserving explicit stop reasons (`IterationLimit`, `MalformedToolCall`).
+
+### Bounded Live Command Output and Best-Effort Process Termination (P2-10)
+
+- **Bounded live streaming:** `LiveOutputGate` coalesces and paces live `CommandOutput` chunks within a cumulative character budget and per-event cap while reporting omitted characters, and the timeline state enforces per-entry (`30,000` chars), entry-count (`200`), and total-size (`256,000` chars) bounds without persisting live chunks as conversation messages.
+- **Best-effort cancellation and timeouts:** `NodeProcessRunner` stops child processes idempotently on cancellation or timeout (`SIGTERM` followed by `SIGKILL` grace and a bounded hard-stop fallback setting `terminationFailed` when `close` does not arrive in time), without claiming full process-tree containment across all OSes or detached/re-grouped descendants.

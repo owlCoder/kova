@@ -23,5 +23,6 @@ export interface ProcessRunner {
     readonly omittedCharacters: number;
     readonly cancelled: boolean;
     readonly timedOut: boolean;
+    readonly terminationFailed?: boolean;
   }>;
 }
