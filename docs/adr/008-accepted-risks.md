@@ -99,3 +99,11 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Finding & fix (`ToolInputValidator`):** Hardened argument validation in `packages/core/src/tools/ToolInputValidator.ts` by enforcing a `512 KB` maximum raw JSON input size before `JSON.parse` and rejecting prototype-sensitive keys (`__proto__`, `constructor`, `prototype`) in object keys and `$ref` segments, covered by `tests/unit/tool-validator-hardening.test.ts`.
 - **Reviewed boundaries:** MCP configuration/client/tool execution, Ollama connection/stream handling, and VS Code webview host/launcher message validation and CSP were reviewed; existing bounds, cancellation/cleanup handling, and non-privileged risk defaults remain in place.
+
+### Architecture and Code Hygiene Refactoring (Section 5)
+
+- **Preserved package boundaries and dependencies:** Retained existing separation across `core`, `runtime`, `vscode`, `ollama`, `mcp`, `protocol`, `webview`, and `tests`, keeping public contracts intact and avoiding unmotivated interface/service wrappers or changes to architecture/file-size rules.
+- **Incremental `ChatAgent` decomposition:** Extracted cohesive responsibilities from `packages/core/src/agents/ChatAgent.ts` without altering loop semantics, event ordering, or pairing invariants:
+  - `packages/core/src/agents/conversationEntries.ts` — encapsulates appending user/assistant entries, attaching tool calls to assistant turns, recording validation-repair entries, and formatting/pairing tool results with bounded output truncation.
+  - `packages/core/src/agents/consumeProviderStream.ts` — isolates provider stream reading, text/thinking/candidate limits, usage reconciliation, and incremental partial-text capture so interrupted or failed streams retain partial assistant output.
+- **Runtime review:** Verified `DefaultToolRuntime` execution ordering across preparation, policy evaluation, guardrails, approval gates, pre/post-hooks, and tool execution.
