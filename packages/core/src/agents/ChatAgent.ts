@@ -24,6 +24,9 @@ const instructions =
 const workspaceInstructions = (workspaceId: string): string =>
   `\n\nWorkspace: the folder "${workspaceId}" is open in the editor. Built-in tool paths resolve against this root (root-relative like "Domain/User.cs", or absolute inside it). Use list_directory/search_files/read_file to inspect the project and write_file/edit_file/apply_patch to create or modify its files (apply_patch takes a unified diff and can touch several files at once); run_command executes with the workspace root as its working directory. Prefer reading the relevant files before editing them.`;
 
+const toolsDisabledNotice =
+  '[Context budget notice: Tool definitions were disabled because tool schemas and pinned context exceeded the context window budget. Do not claim to have read, written, edited, or executed anything; explain what cannot be performed without tools or ask to narrow the context/increase the context window.]';
+
 export class ChatAgent implements Agent {
   private readonly context: ContextBuilder;
   constructor(
@@ -87,10 +90,9 @@ export class ChatAgent implements Agent {
       if (skill)
         events.emit({ type: 'SkillLoaded', skillId: skill.metadata.id, name: skill.metadata.name });
       const tools = request.toolsEnabled ? (this.runtime?.definitions(request.mode) ?? []) : [];
-      // When the pinned context plus tool schemas exceeds a small model's budget,
-      // drop the tool definitions instead of failing the whole run.
       let activeTools = tools;
       let toolsDisabled = false;
+      let toolsDisabledNotified = false;
       for (let round = 0; guard.canStartRound(round); round++) {
         cancellation.throwIfCancellationRequested();
         if (Date.now() > deadlineMs) return stop('IterationLimit');
@@ -113,11 +115,14 @@ export class ChatAgent implements Agent {
         const codeSnippets = found
           ? found.filter((snippet) => !fullFilePaths.has(snippet.relativePath)).slice(0, 4)
           : undefined;
+        const baseInstructions =
+          request.toolsEnabled && request.workspaceId
+            ? instructions + workspaceInstructions(request.workspaceId)
+            : instructions;
         const buildRequest = {
-          systemInstructions:
-            request.toolsEnabled && request.workspaceId
-              ? instructions + workspaceInstructions(request.workspaceId)
-              : instructions,
+          systemInstructions: toolsDisabled
+            ? `${baseInstructions}\n\n${toolsDisabledNotice}`
+            : baseInstructions,
           projectInstructions,
           tools: activeTools,
           activeSkill: skill,
@@ -130,12 +135,27 @@ export class ChatAgent implements Agent {
           settings: request.context,
         };
         let built = this.context.build(buildRequest);
-        if (built.status === 'Overflow' && activeTools.length) {
+        if (built.status === 'Overflow' && activeTools.length > 0) {
           activeTools = [];
           toolsDisabled = true;
-          built = this.context.build({ ...buildRequest, tools: activeTools });
+          if (!toolsDisabledNotified) {
+            toolsDisabledNotified = true;
+            events.emit({
+              type: 'ErrorOccurred',
+              code: 'ContextOverflowToolsDisabled',
+              message: `Tool definitions disabled because context budget (${built.availableTokens} tokens) could not fit them with required context (${built.requiredTokens} tokens).`,
+              recoverable: true,
+            });
+          }
+          built = this.context.build({
+            ...buildRequest,
+            systemInstructions: `${baseInstructions}\n\n${toolsDisabledNotice}`,
+            tools: activeTools,
+          });
         }
-        if (built.status === 'Overflow') throw new Error(`${built.code}: ${built.suggestion}`);
+        if (built.status === 'Overflow') {
+          throw new Error(`${built.code}: ${built.suggestion}`);
+        }
         conversation = built.boundedConversation;
         await this.repository.save(conversation);
         const usage = toolsDisabled

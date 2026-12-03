@@ -8,7 +8,7 @@ import type { AgentState } from './AgentState.js';
 import type { TodoItem } from './TodoItem.js';
 
 export type LoopStopReason =
-  'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall' | 'LengthLimit';
+  'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall' | 'LengthLimit' | 'ContextOverflow';
 
 /** Events contain presentation-safe JSON data, never implementation objects. */
 export type PresentationEvent =

@@ -84,3 +84,8 @@ The initial classroom design accepted automatic initialization of project-config
 
 - **Bounded live streaming:** `LiveOutputGate` coalesces and paces live `CommandOutput` chunks within a cumulative character budget and per-event cap while reporting omitted characters, and the timeline state enforces per-entry (`30,000` chars), entry-count (`200`), and total-size (`256,000` chars) bounds without persisting live chunks as conversation messages.
 - **Best-effort cancellation and timeouts:** `NodeProcessRunner` stops child processes idempotently on cancellation or timeout (`SIGTERM` followed by `SIGKILL` grace and a bounded hard-stop fallback setting `terminationFailed` when `close` does not arrive in time), without claiming full process-tree containment across all OSes or detached/re-grouped descendants.
+
+### Explicit Context Overflow Handling and Tool Disablement (P2-11)
+
+- **Explicit transition and bounded compaction:** When tool schemas exceed the context budget, active tools are disabled explicitly with a visible event (`ContextOverflowToolsDisabled`), eviction tracking (`Disabled`), and a model notice prohibiting false execution claims, while `ContextBuilder` compacts older turns and preserves paired tool calls/results and untrusted-data boundaries.
+- **Hard overflow outcome:** When required context still exceeds the available budget even without tools, the run fails explicitly (`Failed`) rather than calling the provider or silently reporting completion.
