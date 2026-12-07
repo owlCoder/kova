@@ -1,6 +1,7 @@
 import type { PermissionRequest } from './PermissionRequest.js';
 import type { PolicyDecision } from './PolicyDecision.js';
 import { CommandRiskClassifier } from './CommandRiskClassifier.js';
+import { isRiskAllowedInPhase } from '../agents/TaskPhase.js';
 
 export interface ProjectMutationAwareRequest extends PermissionRequest {
   readonly hasMutatedProjectInputs?: boolean;
@@ -17,6 +18,12 @@ export class PermissionPolicy {
       };
     if (request.mode === 'Plan' && request.risk !== 'ReadOnly')
       return { action: 'Block', reasons: ['Plan mode permits read-only operations'] };
+    if (request.phase && !isRiskAllowedInPhase(request.phase, request.risk)) {
+      return {
+        action: 'Block',
+        reasons: [`Phase "${request.phase}" does not permit ${request.risk} operations`],
+      };
+    }
     if (request.risk === 'ReadOnly') return { action: 'Allow', reasons: [] };
     if (request.mode === 'Manual')
       return {

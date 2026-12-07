@@ -11,6 +11,7 @@ import type { ToolRuntime } from './ToolRuntime.js';
 import type { ToolCall } from './ToolCall.js';
 import type { ToolDefinition } from './ToolDefinition.js';
 import type { ToolResult } from './ToolResult.js';
+import type { TaskPhase } from '../agents/TaskPhase.js';
 
 export class DefaultToolRuntime implements ToolRuntime {
   constructor(
@@ -32,6 +33,7 @@ export class DefaultToolRuntime implements ToolRuntime {
     cancellation: CancellationToken,
     events: AgentEventSink,
     runId: string,
+    phase?: TaskPhase,
   ): Promise<ToolResult> {
     const error = (status: ToolResult['status'], code: string, message: string): ToolResult => ({
       callId: call.id,
@@ -73,7 +75,7 @@ export class DefaultToolRuntime implements ToolRuntime {
 
       const prepared = preparation.prepared;
       const risk = prepared.command?.risk ?? tool.definition.risk;
-      const request = { mode, risk, prepared, commandAllowlist };
+      const request = { mode, risk, prepared, commandAllowlist, ...(phase ? { phase } : {}) };
 
       // 1. Policy & initial guardrail evaluation BEFORE any pre-hooks
       events.emit({ type: 'StateChanged', state: 'EvaluatingPolicy' });

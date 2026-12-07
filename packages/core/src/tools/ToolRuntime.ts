@@ -4,6 +4,7 @@ import type { CancellationToken } from '../common/CancellationToken.js';
 import type { ToolCall } from './ToolCall.js';
 import type { ToolDefinition } from './ToolDefinition.js';
 import type { ToolResult } from './ToolResult.js';
+import type { TaskPhase } from '../agents/TaskPhase.js';
 
 /** IO boundary exposing the complete checked tool execution pipeline. */
 export interface ToolRuntime {
@@ -15,5 +16,6 @@ export interface ToolRuntime {
     cancellation: CancellationToken,
     events: AgentEventSink,
     runId: string,
+    phase?: TaskPhase,
   ): Promise<ToolResult>;
 }
