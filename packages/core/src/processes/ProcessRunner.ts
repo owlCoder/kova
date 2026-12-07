@@ -7,6 +7,7 @@ export interface ProcessRunner {
       readonly workspaceId: string;
       readonly command: string;
       readonly args?: readonly string[];
+      readonly shell?: boolean;
       readonly stdin?: string;
       readonly workingDirectory?: string;
       readonly timeoutMs: number;
@@ -22,5 +23,6 @@ export interface ProcessRunner {
     readonly omittedCharacters: number;
     readonly cancelled: boolean;
     readonly timedOut: boolean;
+    readonly terminationFailed?: boolean;
   }>;
 }

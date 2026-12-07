@@ -18,6 +18,7 @@ export interface AgentRequest {
   readonly toolsEnabled: boolean;
   readonly imagesSupported: boolean;
   readonly maxToolIterations: number;
+  readonly maxRunDurationMs?: number;
   readonly commandAllowlist: readonly string[];
   /** When set, the agent runs this command after a round with successful file writes. */
   readonly testCommand: string;

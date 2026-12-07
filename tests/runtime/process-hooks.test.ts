@@ -103,8 +103,13 @@ describe('bounded cancellable process runner', () => {
   });
   it('run_command prepares risk and handles a nonzero exit as a structured error', async () => {
     const tool = new RunCommandTool(new NodeWorkspacePathGuard(root), runner, { emit: () => {} });
+    const execPath = process.execPath.replaceAll('\\', '/');
     const prepared = await tool.prepare(
-      { id: 'c', name: 'run_command', arguments: { command: 'exit 4' } },
+      {
+        id: 'c',
+        name: 'run_command',
+        arguments: { command: `"${execPath}" -e "process.exit(4)"` },
+      },
       root,
       new CancellationSource(),
     );

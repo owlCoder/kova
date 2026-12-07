@@ -102,7 +102,9 @@ export async function submitRun(
       ...runSettings,
       attachments: host.attachments().selected(message.attachmentIds),
       maxToolIterations: 10,
-      toolsEnabled: Boolean(host.rootsCurrent() && model.tools === 'Supported'),
+      toolsEnabled: Boolean(
+        host.rootsCurrent() && model.tools === 'Supported' && vscode.workspace.isTrusted,
+      ),
       imagesSupported: model.vision !== 'Unsupported',
       testCommand: host.testCommand(),
     };

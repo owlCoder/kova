@@ -26,7 +26,20 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'kova-reload-'));
   await mkdir(join(root, '.kova'));
   log = new EventLog();
-  runtime = new WorkspaceRuntime(root, approval, log);
+  const allowAllConsent = {
+    request: async () => true,
+  };
+  runtime = new WorkspaceRuntime(
+    root,
+    approval,
+    log,
+    [],
+    false,
+    '',
+    'http://127.0.0.1:11434',
+    true,
+    allowAllConsent,
+  );
 });
 afterEach(async () => {
   await runtime.dispose();

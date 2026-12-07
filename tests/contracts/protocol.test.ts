@@ -54,7 +54,7 @@ describe('compile-time contract assertions', () => {
 
   it('core and presentation preserve explicit loop-stop reasons', () => {
     expectTypeOf<Extract<AgentEvent, { type: 'AgentLoopStopped' }>['reason']>().toEqualTypeOf<
-      'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall'
+      'IterationLimit' | 'RepeatedToolCall' | 'MalformedToolCall' | 'LengthLimit'
     >();
   });
 

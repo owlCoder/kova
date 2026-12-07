@@ -3,6 +3,9 @@ import type { ToolCall } from './ToolCall.js';
 import type { ToolCallCandidate } from './ToolCallCandidate.js';
 import type { ToolDefinition } from './ToolDefinition.js';
 
+const MAX_ARGUMENT_JSON_CHARACTERS = 512 * 1024;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Concrete schema policy; IO adapters and the orchestration loop use the same checks. */
 export class ToolInputValidator {
   validate(
@@ -13,6 +16,13 @@ export class ToolInputValidator {
     | { readonly valid: false; readonly code: string; readonly message: string } {
     let argumentsValue = candidate.arguments;
     if (typeof argumentsValue === 'string') {
+      if (argumentsValue.length > MAX_ARGUMENT_JSON_CHARACTERS) {
+        return {
+          valid: false,
+          code: 'InvalidArguments',
+          message: 'Tool arguments exceed the maximum JSON size',
+        };
+      }
       try {
         argumentsValue = JSON.parse(argumentsValue) as JsonValue;
       } catch {
@@ -62,7 +72,13 @@ export class ToolInputValidator {
         .slice(2)
         .split('/')
         .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'))) {
-        if (!target || typeof target !== 'object' || Array.isArray(target))
+        if (FORBIDDEN_KEYS.has(part)) return `${path} references a forbidden schema segment`;
+        if (
+          !target ||
+          typeof target !== 'object' ||
+          Array.isArray(target) ||
+          !Object.hasOwn(target, part)
+        )
           return `${path} has an invalid schema reference`;
         target = (target as JsonObject)[part] ?? null;
       }
@@ -149,6 +165,7 @@ export class ToolInputValidator {
           if (typeof key === 'string' && !Object.hasOwn(value, key))
             return `${path}.${key} is required`;
       for (const [key, entry] of Object.entries(value)) {
+        if (FORBIDDEN_KEYS.has(key)) return `${path}.${key} is not allowed`;
         const known = Object.hasOwn(properties, key);
         if (!known && spec.additionalProperties === false) return `${path}.${key} is not allowed`;
         const child = known ? (properties[key] ?? true) : (spec.additionalProperties ?? true);

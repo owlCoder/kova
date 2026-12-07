@@ -2,5 +2,6 @@
 export interface FetchResponse {
   readonly status: number;
   readonly contentType: string;
-  readonly body: string;
+  readonly body: string | ReadableStream<Uint8Array> | Uint8Array;
+  readonly contentLength?: number;
 }

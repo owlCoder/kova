@@ -38,6 +38,8 @@ import type { CodeIndex } from '../../../core/src/indexing/CodeIndex.js';
 import { WorkspaceCodeIndex } from '../indexing/WorkspaceCodeIndex.js';
 import { OllamaConnection } from '../../../ollama/src/OllamaConnection.js';
 import { OllamaEmbeddingProvider } from '../../../ollama/src/OllamaEmbeddingProvider.js';
+import { WorkspaceExecutionConsentStore } from '../security/WorkspaceExecutionConsent.js';
+import type { ExecutionConsentPrompt } from '../../../runtime/src/security/ExecutionConsentPrompt.js';
 
 export class NodeWorkspaceRuntime implements ToolRuntime {
   private readonly registry = new ToolRegistry();
@@ -51,6 +53,8 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
   private mcpNames: readonly string[] = [];
   private executing = false;
   readonly index: CodeIndex | null;
+  private readonly consent: WorkspaceExecutionConsentStore;
+  private workspaceTrusted: boolean;
   constructor(
     private readonly root: string,
     private readonly approval: ApprovalPort,
@@ -60,6 +64,8 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
     indexingEnabled = false,
     embeddingModel = '',
     ollamaBaseUrl = 'http://127.0.0.1:11434',
+    workspaceTrusted = true,
+    consentPrompt?: ExecutionConsentPrompt,
   ) {
     const guard = new NodeWorkspacePathGuard(root),
       reader = io?.reader ?? new NodeWorkspaceReader(guard),
@@ -86,39 +92,57 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
     ])
       this.registry.register(tool);
     this.runtime = this.compose(new HookPipeline());
+    this.workspaceTrusted = workspaceTrusted;
+    this.consent = new WorkspaceExecutionConsentStore(consentPrompt);
   }
   /** Called once while idle at each run start; never from inside a run or tool call. */
   async initialize(cancellation: CancellationToken): Promise<void> {
     if (this.executing) throw new Error('Cannot reload configuration during execution');
     try {
       const config = await this.loader.load(cancellation);
-      const hooksChanged = this.hooksHash !== config.hooksHash;
+      const effectiveConfig = this.workspaceTrusted
+        ? await this.consent.ensureApproved(this.root, config.mcp, config.hooks, cancellation)
+        : { allowedMcp: { servers: {} }, hooksAllowed: false };
+      const hooksChanged =
+        this.hooksHash !==
+        (effectiveConfig.hooksAllowed ? config.hooksHash : 'untrusted-or-denied');
       const keys = Object.fromEntries(
-        Object.entries(config.mcp.servers).map(([id, server]) => [id, JSON.stringify(server)]),
+        Object.entries(effectiveConfig.allowedMcp.servers).map(([id, server]) => [
+          id,
+          JSON.stringify(server),
+        ]),
       );
       const changedServers = [
         ...new Set([...Object.keys(this.serverKeys), ...Object.keys(keys)]),
       ].filter((id) => this.serverKeys[id] !== keys[id]);
       // The client reconciles only changed/removed/dead servers; unchanged sessions stay alive.
-      const tools = await this.mcp.start(this.root, config.mcp, this.events, cancellation);
+      const tools = await this.mcp.start(
+        this.root,
+        effectiveConfig.allowedMcp,
+        this.events,
+        cancellation,
+      );
       for (const name of this.mcpNames) this.registry.unregister(name);
       for (const tool of tools) this.registry.register(tool);
       this.mcpNames = tools.map((tool) => tool.definition.name);
-      if (hooksChanged)
+      if (hooksChanged) {
         this.runtime = this.compose(
-          new HookPipeline(
-            config.hooks.BeforeToolExecution.map(
-              (hook) => new CommandHook(hook, this.runner, this.root),
-            ),
-            config.hooks.AfterToolExecution.map(
-              (hook) => new CommandHook(hook, this.runner, this.root),
-            ),
-          ),
+          effectiveConfig.hooksAllowed
+            ? new HookPipeline(
+                config.hooks.BeforeToolExecution.map(
+                  (hook) => new CommandHook(hook, this.runner, this.root),
+                ),
+                config.hooks.AfterToolExecution.map(
+                  (hook) => new CommandHook(hook, this.runner, this.root),
+                ),
+              )
+            : new HookPipeline(),
         );
+      }
       if (config.mcpHash !== this.mcpHash || hooksChanged)
         this.events.emit({ type: 'ConfigurationReloaded', changedServers, hooksChanged });
       this.mcpHash = config.mcpHash;
-      this.hooksHash = config.hooksHash;
+      this.hooksHash = effectiveConfig.hooksAllowed ? config.hooksHash : 'untrusted-or-denied';
       this.serverKeys = keys;
       await this.index?.refresh(this.root, null, cancellation);
     } catch (failure) {
@@ -171,6 +195,7 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
     }
   }
   async dispose(): Promise<void> {
+    this.consent.clear();
     await this.mcp.stop();
   }
   private compose(hooks: HookPipeline): DefaultToolRuntime {
