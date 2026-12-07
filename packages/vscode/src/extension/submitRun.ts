@@ -4,6 +4,7 @@ import { ChatAgent } from '../../../core/src/agents/ChatAgent.js';
 import type { AgentEvent } from '../../../core/src/agents/AgentEvent.js';
 import type { AgentMode } from '../../../core/src/agents/AgentMode.js';
 import type { AgentState } from '../../../core/src/agents/AgentState.js';
+import type { TaskPhase } from '../../../core/src/agents/TaskPhase.js';
 import { CancellationSource } from '../../../core/src/common/CancellationSource.js';
 import { TokenCounter } from '../../../core/src/context/TokenCounter.js';
 import type { ModelInfo } from '../../../core/src/models/ModelInfo.js';
@@ -42,6 +43,9 @@ export interface SubmitRunHost {
   providers(): ProviderManager;
   draft(): { consume(prompt: string): Promise<void> };
   changes(): RunChangeTracker;
+  orchestratorPhase?(): TaskPhase;
+  recordOrchestratorCheckpoint?(runId: string, sha: string | null): void;
+  markOrchestratorInterrupted?(): void;
   setPreparing(source: CancellationSource): void;
   clearPreparing(source: CancellationSource): void;
   setMode(mode: AgentMode): void;
@@ -88,6 +92,8 @@ export async function submitRun(
     const counters = host.counters();
     const counter = counters.get(model.id) ?? new TokenCounter();
     counters.set(model.id, counter);
+    const phase: TaskPhase =
+      host.orchestratorPhase?.() ?? (message.mode === 'Plan' ? 'Planning' : 'Analysis');
     const request = {
       runId,
       conversationId: host.conversationId(),
@@ -107,6 +113,7 @@ export async function submitRun(
       ),
       imagesSupported: model.vision !== 'Unsupported',
       testCommand: host.testCommand(),
+      phase,
     };
     const provider = await host.providers().forConversation(host.conversationId());
     if (host.providerRefreshPending())
@@ -135,6 +142,8 @@ export async function submitRun(
     run.task = (async () => {
       try {
         host.changes().onRunStarted(runId);
+        const phaseSha = await host.changes().recordPhaseCheckpoint(runId, phase);
+        host.recordOrchestratorCheckpoint?.(runId, phaseSha);
         // Persist the user entry first so the started snapshot never renders an
         // empty transcript; ChatAgent skips it because the id already exists.
         const conversationId = host.conversationId();
@@ -165,6 +174,7 @@ export async function submitRun(
         await host.runtime()?.initialize(cancellation);
         await agent.run(request, cancellation, { emit: (event) => host.emit(event) });
       } catch (error) {
+        host.markOrchestratorInterrupted?.();
         if (cancellation.isCancellationRequested) {
           host.emit({ type: 'GenerationCancelled' });
           host.emit({ type: 'StateChanged', state: 'Cancelled' });
