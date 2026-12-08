@@ -40,6 +40,7 @@ import { OllamaConnection } from '../../../ollama/src/OllamaConnection.js';
 import { OllamaEmbeddingProvider } from '../../../ollama/src/OllamaEmbeddingProvider.js';
 import { WorkspaceExecutionConsentStore } from '../security/WorkspaceExecutionConsent.js';
 import type { ExecutionConsentPrompt } from '../../../runtime/src/security/ExecutionConsentPrompt.js';
+import type { TaskPhase } from '../../../core/src/agents/TaskPhase.js';
 
 export class NodeWorkspaceRuntime implements ToolRuntime {
   private readonly registry = new ToolRegistry();
@@ -166,6 +167,7 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
     cancellation: CancellationToken,
     events: AgentEventSink,
     runId: string,
+    phase?: TaskPhase,
   ): Promise<ToolResult> {
     if (this.executing) throw new Error('Tool execution is sequential');
     this.executing = true;
@@ -177,6 +179,7 @@ export class NodeWorkspaceRuntime implements ToolRuntime {
         cancellation,
         events,
         runId,
+        phase,
       );
       if (call.name === 'write_file' || call.name === 'edit_file') {
         const rawPath =

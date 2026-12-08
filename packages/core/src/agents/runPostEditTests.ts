@@ -44,6 +44,7 @@ export async function runPostEditTests(params: {
       cancellation,
       events,
       request.runId,
+      request.phase ?? 'Testing',
     );
   } catch {
     testResult = {

@@ -279,6 +279,7 @@ export class ChatAgent implements Agent {
                 cancellation,
                 events,
                 request.runId,
+                request.phase,
               );
             } catch {
               result = {

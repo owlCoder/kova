@@ -1,6 +1,7 @@
 import type { ContextAttachment } from '../context/ContextAttachment.js';
 import type { ContextSettings } from '../context/ContextSettings.js';
 import type { AgentMode } from './AgentMode.js';
+import type { TaskPhase } from './TaskPhase.js';
 
 /** Settings are captured once per run; changing the UI affects the next run. */
 export interface AgentRequest {
@@ -22,4 +23,5 @@ export interface AgentRequest {
   readonly commandAllowlist: readonly string[];
   /** When set, the agent runs this command after a round with successful file writes. */
   readonly testCommand: string;
+  readonly phase?: TaskPhase;
 }

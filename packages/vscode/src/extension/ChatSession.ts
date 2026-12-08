@@ -5,6 +5,8 @@ import * as vscode from 'vscode';
 import type { AgentEvent } from '../../../core/src/agents/AgentEvent.js';
 import type { AgentMode } from '../../../core/src/agents/AgentMode.js';
 import type { AgentState } from '../../../core/src/agents/AgentState.js';
+import type { TaskPhase } from '../../../core/src/agents/TaskPhase.js';
+import { TaskOrchestrator } from '../../../core/src/agents/TaskOrchestrator.js';
 import { CancellationSource } from '../../../core/src/common/CancellationSource.js';
 import type { ContextUsage } from '../../../core/src/context/ContextUsage.js';
 import { TokenCounter } from '../../../core/src/context/TokenCounter.js';
@@ -42,6 +44,7 @@ import {
 import { handleChatMessage, type ChatMessageHost } from './handleChatMessage.js';
 import { RunChangeTracker } from './runChanges.js';
 import { importConversationMarkdown } from './importConversation.js';
+
 export class ChatSession {
   readonly hostSessionId = randomUUID();
   readonly currentConversationId = (): string => this.conversationId;
@@ -63,6 +66,7 @@ export class ChatSession {
   private readonly discovery: ModelDiscovery;
   private readonly contextAttachments: ContextAttachmentManager;
   private conversationId = randomUUID();
+  private orchestrator = new TaskOrchestrator(this.conversationId);
   private activeRun: ActiveChatRun | null = null;
   private preparingRun: CancellationSource | null = null;
   private streamingResponse: SessionSnapshot['messages'][number] | null = null;
@@ -81,6 +85,7 @@ export class ChatSession {
   private readonly listeners = new Set<(message: HostMessage) => void>();
   private readonly requests = new Set<string>();
   private readonly roots: WorkspaceRootController;
+
   constructor(
     private readonly context: vscode.ExtensionContext,
     root: string | null,
@@ -158,9 +163,11 @@ export class ChatSession {
         this.usage = null;
         this.partial = false;
         this.streamingResponse = null;
+        this.orchestrator = new TaskOrchestrator(this.conversationId);
       },
       setConversationId: (id) => {
         this.conversationId = id as typeof this.conversationId;
+        this.orchestrator = new TaskOrchestrator(this.conversationId);
       },
       hasConversation: async (id) => Boolean(await this.repository.get(id)),
       snapshot: (requestId) => this.snapshot(requestId),
@@ -403,6 +410,16 @@ export class ChatSession {
       providers: () => this.providers,
       draft: () => this.resources.draft,
       changes: () => this.changes,
+      orchestratorPhase: (): TaskPhase =>
+        this.orchestrator.snapshot().interrupted
+          ? this.orchestrator.resume().currentPhase
+          : this.orchestrator.snapshot().currentPhase,
+      recordOrchestratorCheckpoint: (runId, gitSha) =>
+        void this.orchestrator.recordCheckpoint({
+          gitSha,
+          files: this.changes.filesFor(runId).map((f) => f.path),
+        }),
+      markOrchestratorInterrupted: () => void this.orchestrator.markInterrupted(),
       setPreparing: (source) => {
         this.preparingRun = source;
       },

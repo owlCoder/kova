@@ -3,6 +3,7 @@ import type { RunChangeTrackerDeps } from './RunChangeTrackerDeps.js';
 import { NodeWorkspacePathGuard } from '../../../runtime/src/adapters/NodeWorkspacePathGuard.js';
 import { NodeProcessRunner } from '../../../runtime/src/adapters/NodeProcessRunner.js';
 import * as vscode from 'vscode';
+import type { TaskPhase } from '../../../core/src/agents/TaskPhase.js';
 
 export interface RunFileChange {
   readonly path: string;
@@ -39,6 +40,10 @@ export class RunChangeTracker {
     files: readonly RunFileChange[];
     checkpointed: boolean;
   } | null = null;
+  private readonly phaseCheckpoints = new Map<
+    string,
+    Array<{ phase: TaskPhase; sha: string | null; files: readonly RunFileChange[] }>
+  >();
   constructor(
     private readonly root: () => string | null,
     private readonly deps: RunChangeTrackerDeps = {},
@@ -226,5 +231,111 @@ export class RunChangeTracker {
     return checkpoint && !files.length
       ? 'Reverted the run from its git checkpoint.'
       : `Reverted ${files.length} file${files.length === 1 ? '' : 's'} from the run.`;
+  }
+
+  async recordPhaseCheckpoint(runId: string, phase: TaskPhase): Promise<string | null> {
+    const root = this.root();
+    if (!root) return null;
+    const cancellation = new CancellationSource();
+    const sha = this.deps.gitStashCreate
+      ? await this.deps.gitStashCreate(root, cancellation)
+      : await new NodeProcessRunner(root)
+          .run(
+            {
+              workspaceId: root,
+              command: 'git',
+              args: ['stash', 'create'],
+              workingDirectory: root,
+              timeoutMs: 15_000,
+              maxOutputCharacters: 200,
+            },
+            cancellation,
+          )
+          .then((result) =>
+            result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : null,
+          )
+          .catch(() => null);
+    const list = this.phaseCheckpoints.get(runId) ?? [];
+    list.push({ phase, sha, files: this.filesFor(runId) });
+    this.phaseCheckpoints.set(runId, list);
+    return sha;
+  }
+
+  async diffBetweenPhases(
+    runId: string,
+    fromPhase?: TaskPhase,
+    toPhase?: TaskPhase,
+  ): Promise<string> {
+    const root = this.root();
+    if (!root) throw new Error('Open a workspace to inspect phase diff.');
+    const list = this.phaseCheckpoints.get(runId) ?? [];
+    const startEntry = fromPhase ? list.find((item) => item.phase === fromPhase) : list[0];
+    const endEntry = toPhase
+      ? [...list].reverse().find((item) => item.phase === toPhase)
+      : undefined;
+    const cancellation = new CancellationSource();
+    const args =
+      startEntry?.sha && endEntry?.sha
+        ? ['diff', startEntry.sha, endEntry.sha]
+        : startEntry?.sha
+          ? ['diff', startEntry.sha]
+          : ['diff'];
+    const result = await new NodeProcessRunner(root).run(
+      {
+        workspaceId: root,
+        command: 'git',
+        args,
+        workingDirectory: root,
+        timeoutMs: 15_000,
+        maxOutputCharacters: 16_000,
+      },
+      cancellation,
+    );
+    return result.stdout || 'No diff output for the selected phase range.';
+  }
+
+  async revertToPhase(
+    runId: string,
+    phase: TaskPhase,
+    confirm?: (files: readonly RunFileChange[]) => Promise<boolean>,
+  ): Promise<string> {
+    const root = this.root();
+    if (!root) throw new Error('Open a workspace to revert changes.');
+    const list = this.phaseCheckpoints.get(runId) ?? [];
+    const target = [...list].reverse().find((item) => item.phase === phase);
+    if (!target?.sha) {
+      throw new Error(`No git checkpoint recorded for phase "${phase}".`);
+    }
+    const agreed = confirm
+      ? await confirm(target.files)
+      : await (async () => {
+          const choice = await vscode.window.showWarningMessage(
+            `Revert changes to checkpoint from phase "${phase}"?`,
+            { modal: true },
+            'Revert',
+          );
+          return choice === 'Revert';
+        })();
+    if (!agreed) return 'Revert cancelled.';
+    const cancellation = new CancellationSource();
+    if (this.deps.gitStashApply) {
+      await this.deps.gitStashApply(root, target.sha, cancellation);
+    } else {
+      const result = await new NodeProcessRunner(root).run(
+        {
+          workspaceId: root,
+          command: 'git',
+          args: ['stash', 'apply', target.sha],
+          workingDirectory: root,
+          timeoutMs: 30_000,
+          maxOutputCharacters: 4_000,
+        },
+        cancellation,
+      );
+      if (result.exitCode !== 0) {
+        throw new Error(`git stash apply failed: ${result.stderr.slice(0, 200)}`);
+      }
+    }
+    return `Reverted changes to checkpoint for phase "${phase}".`;
   }
 }
